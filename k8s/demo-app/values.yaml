@@ -1,0 +1,11 @@
+# All the settings you may want to change are here. The templates read them.
+
+app:
+  image: docker.io/library/demo-app:1.0
+  replicas: 3 # how many copies (instances) of the app run
+
+database:
+  # 1 primary + 1 replica. With 3 it would be 1 primary + 2 replicas.
+  instances: 2
+  image: ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie
+  size: 1Gi

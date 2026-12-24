@@ -1,0 +1,26 @@
+# The database. "Cluster" is a new kind of object that the CloudNativePG (cnpg)
+# operator adds to Kubernetes. We only say what we want, and the operator starts
+# the primary, copies it to the replica and swaps them if the primary dies.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: demo-db
+spec:
+  instances: {{ .Values.database.instances }}
+  imageName: {{ .Values.database.image }}
+
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+      # Runs once, when the database is created.
+      postInitApplicationSQL:
+        - CREATE TABLE visits (id bigserial PRIMARY KEY, endpoint text NOT NULL, pod text NOT NULL, visited_at timestamptz NOT NULL DEFAULT now())
+        - ALTER TABLE visits OWNER TO app
+
+  storage:
+    size: {{ .Values.database.size }}
+
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }

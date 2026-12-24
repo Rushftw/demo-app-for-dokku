@@ -9,6 +9,8 @@ visitor ─> app ─> OTel Collector ─┼─ logs ────> Loki ───
                                   └─ traces ──> Jaeger ─────┘
 ```
 
+**Kubernetes version (k3s, Helm, CloudNativePG):** see [k8s/README.md](k8s/README.md).
+
 ## Run it
 
 You need Docker Desktop to be running.

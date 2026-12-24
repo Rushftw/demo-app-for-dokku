@@ -1,0 +1,83 @@
+# The app: several identical pods, and one Service in front of them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+spec:
+  replicas: {{ .Values.app.replicas }}
+  selector:
+    matchLabels:
+      app: demo-app
+  template:
+    metadata:
+      labels:
+        app: demo-app
+    spec:
+      containers:
+        - name: demo-app
+          image: {{ .Values.app.image }}
+          # The image is built on this machine, so there is nothing to download.
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          env:
+            # CloudNativePG makes these two addresses by itself:
+            # "-rw" is always the primary, "-ro" is always a replica.
+            - name: DB_WRITE_HOST
+              value: demo-db-rw
+            - name: DB_READ_HOST
+              value: demo-db-ro
+            # It also makes the password and keeps it in the Secret "demo-db-app",
+            # so there is no password in our files.
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef: { name: demo-db-app, key: dbname }
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: demo-db-app, key: username }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: demo-db-app, key: password }
+          # Send visitors to a pod only when /health answers.
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 5
+          # Restart the pod if /health stops answering.
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+---
+# One stable address for all the pods. It spreads the visitors between them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app
+spec:
+  selector:
+    app: demo-app
+  ports:
+    - port: 80
+      targetPort: 8000
+---
+# The front door: http://<address of the VM>/ goes to the Service above.
+# k3s already has Traefik inside, and Traefik reads this rule.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: demo-app
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-app
+                port:
+                  number: 80
