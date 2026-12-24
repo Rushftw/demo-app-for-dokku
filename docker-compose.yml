@@ -1,19 +1,80 @@
 services:
+  # ---------- The app ----------
   app:
     build: .
     ports:
       - "8000:8000"
     environment:
       REDIS_URL: redis://redis:6379/0
+      # Where the app sends its metrics, logs and traces.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Use the current standard names for HTTP metrics.
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
     depends_on:
       - redis
+      - otel-collector
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
+
+  # Fake visitors: about one request per second, so the graphs are never empty.
+  traffic:
+    image: python:3.12-slim
+    command: python -u /traffic.py
+    volumes:
+      - ./observability/traffic.py:/traffic.py:ro
+    depends_on:
+      - app
+
+  # ---------- Monitoring ----------
+  # The "post office": receives everything from the app and sorts it.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otel-collector.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otel-collector.yaml:ro
+    depends_on:
+      - jaeger
+      - loki
+
+  # Stores metrics.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  # Stores logs. It has no page of its own, we read it through Grafana.
+  loki:
+    image: grafana/loki:3.7.11
+
+  # Stores and shows traces.
+  jaeger:
+    image: jaegertracing/jaeger:2.20.0 # newer versions do not work with Grafana yet
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  # Shows everything on one dashboard.
+  grafana:
+    image: grafana/grafana:13.4.1
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # No login needed. Fine here because it only opens on this computer.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/demo-app.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
 
 volumes:
   redis-data:
