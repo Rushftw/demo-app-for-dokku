@@ -1,11 +1,45 @@
 name: dokku demo
 
-on:
-  push:
-    branches: [master]
+# Runs on every push to any branch. Only master is deployed (see the deploy job).
+on: push
+
+# The jobs only need to read the code, so GitHub gives them nothing more.
+permissions:
+  contents: read
 
 jobs:
+  # Check 1: did anyone commit a password, token or key?
+  secrets:
+    name: Secret scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history: a secret deleted later is still in old commits
+      - name: Look for secrets in every commit of this branch
+        run: |
+          docker run --rm -v "$PWD:/repo" \
+            zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --log-opts=HEAD --redact --verbose
+
+  # Check 2: does the app's image contain packages with known security holes?
+  vulnerabilities:
+    name: Vulnerability scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image that would be deployed
+        run: docker build -t demo-app:ci .
+      - name: Fail on HIGH or CRITICAL vulnerabilities that have a fix
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 demo-app:ci
+
+  # Starts only if both checks passed, and only on master.
   deploy:
+    needs: [secrets, vulnerabilities]
+    if: github.ref == 'refs/heads/master'
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
